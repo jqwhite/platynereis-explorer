@@ -7,7 +7,7 @@ SITE = ROOT / "docs"
 DATA = SITE / "data"
 NOTEBOOK = ROOT / "observable"
 DATA_VERSION = "469556c4c48fe0e615472fd8f9c560bb1f5ac208"
-NOTEBOOK_URL = ""
+NOTEBOOK_URL = "https://observablehq.com/@jqwhite/platynereis-gene-expression"
 PAGES_URL = "https://jqwhite.github.io/platynereis-explorer/"
 
 

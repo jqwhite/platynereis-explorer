@@ -6,7 +6,7 @@ import math
 import re
 from xml.etree import ElementTree as ET
 
-from build import DATA, NOTEBOOK, SITE, build_notebook, build_site, read
+from build import DATA, NOTEBOOK, NOTEBOOK_URL, PAGES_URL, SITE, build_notebook, build_site, read
 
 digests = {
     "avg_exprs_cell.tsv": "051a0aaf3c6aa8ce83a8bed1c8224fc5d90df5c4db006ac6a567b5961e0140ef",
@@ -18,6 +18,8 @@ for name, expected in digests.items():
 site = read(SITE / "index.html")
 cell = read(NOTEBOOK / "explorer.ojs")
 assert site == build_site() and cell == build_notebook(), "Rebuild with python3 build.py"
+assert NOTEBOOK_URL and f'href="{NOTEBOOK_URL}"' in site
+assert PAGES_URL and f'href="{PAGES_URL}"' in cell
 assert all(name in cell for name in digests)
 assert not any(s in site for s in ["<script src", "<iframe", "fetch("])
 for content in (site, cell):

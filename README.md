@@ -1,6 +1,6 @@
 # *Platynereis* gene expression explorer
 
-[Open the interactive explorer](https://jqwhite.github.io/platynereis-explorer/) · [Browse the data](docs/data/) · [Read the notebook code](observable/explorer.ojs)
+[Open the interactive explorer](https://jqwhite.github.io/platynereis-explorer/) · [Open the Observable notebook](https://observablehq.com/@jqwhite/platynereis-gene-expression) · [Browse the data](docs/data/) · [Read the notebook code](observable/explorer.ojs)
 
 **Two sister cells, two different readings.** [Open the Vasa example](https://jqwhite.github.io/platynereis-explorer/#transcript=PB.18038.3&cell=1a). At the eight-cell stage, the mean for transcript `PB.18038.3` is 2.13 in **1a** and zero in **1A**. Both cells descend from **A**. How does that pattern change if you choose another transcript with a Vasa protein match?
 
