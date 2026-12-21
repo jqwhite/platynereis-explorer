@@ -1,0 +1,590 @@
+expressionExplorer = {
+  const base = "https://raw.githubusercontent.com/jqwhite/platynereis-explorer/469556c4c48fe0e615472fd8f9c560bb1f5ac208/docs/data/";
+  async function readData(name, json=false) {
+    const response = await fetch(base + name);
+    if (!response.ok) throw Error("Could not load " + name + " (HTTP " + response.status + ").");
+    return json ? response.json() : response.text();
+  }
+  const [matrix, annotations, artwork] = await Promise.all([
+    readData("avg_exprs_cell.tsv"),
+    readData("transcript-index.json", true),
+    readData("spiral.svg")
+  ]);
+  return explorer(matrix, annotations, artwork, invalidation);
+
+function explorer(matrix, annotations, artwork, invalidate, view = "") {
+  // Five observations cover the egg, one-cell stage, and three cell divisions.
+  // The egg and ABCD are successive observations, NOT a bifurcation.
+  const levels = [
+    ["Egg"], ["ABCD"], ["AB","CD"], ["A","B","C","D"],
+    ["1a","1A","1b","1B","1c","1C","1d","1D"]
+  ];
+  const names = ["Egg","1-cell","2-cell","4-cell","8-cell"];
+  const cells = levels.flat();
+  const stage = k => levels.findIndex(group => group.includes(k));
+  const parent = Object.fromEntries(levels.flatMap((group,i) =>
+    i === 0 ? [] : group.map((key,j) => [key, levels[i-1][Math.floor(j/2)]])));
+  function lineage(key) {
+    const path = [];
+    for (let k=key; k; k=parent[k]) path.unshift(k);
+    return path;
+  }
+  function check(ok,msg) { if (!ok) throw Error(msg); }
+  // The source table has tab separators and an unnamed transcript column.
+  const [head,...lines] = matrix.replace(/^\uFEFF/,"").trimEnd().split(/\r?\n/);
+  const columns = head.split("\t");
+  check(columns.length === 17 && cells.every(k => columns.includes(k)), "Expected 16 named measurements, from Egg to 1D.");
+  const lookup = new Map(annotations.map(([id,...other]) => [id,other]));
+  check(annotations.length === lookup.size && lookup.size === lines.length, "Check the transcript index for missing or duplicate rows.");
+  let globalMax = 0;
+  const records = lines.map((line,n) => {
+    const fields = line.split("\t"), id=fields[0];
+    const meta = lookup.get(id);
+    check(meta && fields.length === columns.length, "Incomplete row for " + id);
+    const [gene,hit,species,match] = meta;
+    const value = Object.create(null), raw = Object.create(null);
+    for (let i=1; i<columns.length; i++) {
+      const k=columns[i], s=fields[i], v=Number(s);
+      check(s.trim() !== "" && Number.isFinite(v) && v>=0, "Invalid measurement for "+id+" / "+k);
+      value[k]=v;
+      raw[k]=s;
+      globalMax=Math.max(globalMax,v);
+    }
+    const peak=cells.reduce((p,k)=>value[k]>value[p]?k:p);
+    return {id,n,gene,hit,species,match,value,raw,peak,max:value[peak],
+      search:[id,gene,match,hit].map(x=>x.toLowerCase())};
+  });
+  const byId = new Map(records.map(r=>[r.id,r]));
+  check(byId.size===records.length, "Duplicate transcript identifiers.");
+  // Inkscape stored each stage as one outline with an interior subpath per
+  // cell. After z the next relative m uses the LAST subpath start as origin.
+  const drawing = new DOMParser().parseFromString(artwork,"image/svg+xml");
+  const layers = [
+    ["path4199-5",33.67,269.40,["Egg"]],
+    ["path4199",84.89,269.21,["ABCD"]],
+    ["path4199-3",134.20,269.41,["AB","CD"]],
+    ["path4199-3-6",179.76,269.30,["B","A","D","C"]],
+    ["path4199-3-6-5",228.42,268.73,["1D","1C","1c","1b","1d","1a","1B","1A"]]
+  ].map(([id,x,y,order])=>{
+    const d = drawing.getElementById(id)?.getAttribute("d") || "";
+    const parts = d.trim().split(/z\s*/).filter(Boolean);
+    check(parts.length===order.length+1,"Check the original spiral.svg for "+id);
+    let a=0,b=0;
+    const paths = parts.map(s=>s.replace(/^m\s*([-\d.]+)[,\s]+([-\d.]+)/,(_,u,v)=>{
+      a+=Number(u); b+=Number(v);
+      return "M"+a+","+b+" ";
+    })+"z");
+    return {x,y,order,paths};
+  });
+  // Anchors correspond to the original labels, with slight optical shifts.
+  const label = {Egg:[33.67,269.4],ABCD:[84.89,269.21],AB:[127.1,264.2],CD:[138.8,273.1],
+    A:[169.9,268.6],B:[175.5,260.5],C:[186.5,264],D:[180.1,277.6],
+    "1a":[222.9,265.1],"1b":[229.2,262.8],"1c":[233.7,269.1],"1d":[225.1,272.5],
+    "1A":[216.6,267.5],"1B":[223.8,257.6],"1C":[238.9,262.1],"1D":[232.8,279.5]};
+  // Monotone lightness. Both panels always use the same linear domain.
+  const palette=["#f3f6ef","#c4e9dc","#78ccbf","#35a5ac","#197a95","#13516e","#102d4c"];
+  function pigment(t) {
+    const point=Math.min(1,Math.max(0,t))*(palette.length-1);
+    const lo=Math.floor(point), hi=Math.min(lo+1,palette.length-1);
+    const rgb=[1,3,5].map(i=>{
+      const v=j=>parseInt(palette[j].slice(i,i+2),16);
+      return Math.round(v(lo)+(point-lo)*(v(hi)-v(lo)));
+    });
+    const [r,g,b]=rgb.map(v=>v/255).map(x=>x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4);
+    const lum=0.2126*r+0.7152*g+0.0722*b;
+    return {fill:"rgb("+rgb.join(",")+")",ink:lum<0.179?"white":"#02090c"};
+  }
+  function number(v) { return !v ? "0" : v < 0.01 ? "<0.01" : v.toFixed(2); }
+  function tick(v) { return v===0 ? "0" : v<0.1 ? +v.toPrecision(3)+"" : v.toFixed(2); }
+  const container=document.createElement("div");
+  container.style.cssText="display:block;width:100%;min-width:0;max-width:1060px;margin:0 auto";
+  const ui=container.attachShadow({mode:"open"});
+  ui.innerHTML=`<style>
+:host{display:block;color-scheme:light}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+section{--ink:#102f40;--faint:#4c6673;--line:#d4e0df;--teal:#00665e;--wash:#eef6f3;position:relative;container-type:inline-size;font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink);background:#fff;font-variant-numeric:tabular-nums;letter-spacing:0;text-align:left;padding:8px 0 10px}
+p,h1{margin:0}
+button,input{font:inherit;color:inherit}
+button{appearance:none;cursor:pointer;background:none;border:none;padding:0;font-weight:580;white-space:nowrap}
+button:hover:not(:disabled),a{color:var(--teal);text-decoration:underline;text-underline-offset:3px}
+button:disabled{opacity:.33;cursor:default}
+:focus-visible{outline:2px solid #c15022;outline-offset:3px}
+.sr{position:absolute;overflow:hidden;clip-path:inset(50%);height:1px;width:1px;white-space:nowrap}
+.mast{display:flex;align-items:center;justify-content:space-between;border-top:3px solid var(--teal);padding:13px 0 8px;color:var(--teal);font-size:11px;font-weight:720;letter-spacing:1.65px;text-transform:uppercase}
+#count{letter-spacing:.45px;text-transform:none;font-size:12px;font-weight:550}
+h1{font:normal clamp(28px,5.3cqw,47px)/1.12 Georgia,"Times New Roman",serif;letter-spacing:-.032em}
+.lede{color:var(--faint);font-size:clamp(14px,1.95cqw,17px);margin:7px 0 19px}
+.controls,.legend,.bottom,.examples,.exports,.readout,#inspect,.pager>div,.ticks{display:flex;align-items:center}
+.controls{gap:16px;flex-wrap:wrap}
+#search{position:relative;flex:1 1 318px;min-width:0;z-index:3}
+.loupe{position:absolute;left:13px;top:12px;fill:none;stroke:var(--teal);stroke-width:2}
+#query{border:1px solid #89aaa9;background:white;border-radius:7px;width:100%;height:45px;padding:0 32px 0 41px;font-size:15px}
+#query:focus{outline:2px solid var(--teal);outline-offset:1px}
+::placeholder{color:#536e78;opacity:1}
+#clear{position:absolute;top:3px;right:3px;height:38px;width:34px;font-size:21px}
+#popup{position:absolute;inset:calc(100% + 6px) 0 auto;min-width:100%;border:1px solid #9fbcb9;background:white;box-shadow:0 8px 28px #0a314526;border-radius:6px;overflow:hidden}
+#hits,#more{display:block;width:100%;padding:9px 12px;font-size:13px;background:var(--wash);color:#225750}
+#options{position:relative;max-height:min(305px,45vh);overflow:auto;overscroll-behavior:contain}
+.option{display:grid;grid-template-columns:minmax(112px,auto) 1fr;column-gap:10px;font-size:14px;align-items:baseline;cursor:pointer;overflow-wrap:anywhere;border-top:1px solid #ecf1f1;padding:8px 12px}
+.oid,#accession,.files{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.ohit{grid-column:1/-1;font-size:12px;color:var(--faint)}
+.option[aria-selected=true]{box-shadow:inset 3px 0 var(--teal);background:#def2ea}
+.option:hover{background:#e5f2f7}
+.examples{gap:13px;font-size:13px;color:var(--teal);flex-wrap:wrap}
+.examples span{color:var(--faint)}
+.examples button{padding:6px 0;border-bottom:2px solid transparent}
+.examples button[aria-pressed=true]{border-bottom-color:#d16a36;color:#14374a}
+.identity{display:grid;grid-template-columns:auto auto 1fr auto;align-items:start;gap:10px clamp(12px,3cqw,30px);margin:19px 0;padding-top:16px;border-top:1px solid var(--line)}
+.label{font-size:11px;color:var(--faint);font-weight:620;margin-bottom:5px;letter-spacing:.06em;text-transform:uppercase}
+#accession,#symbol{font-size:clamp(16px,2.5cqw,21px);line-height:1.25;letter-spacing:-.025em;overflow-wrap:anywhere}
+#symbol{font-weight:700;color:var(--teal)}
+#symbol.unknown{font-size:15px;font-weight:500;color:var(--faint)}
+#protein{font-size:14px;overflow-wrap:anywhere}
+.pager{text-align:center;justify-self:end}
+.pager>div{gap:4px;justify-content:center}
+.pager button{font-size:24px;border:1px solid var(--line);border-radius:6px;width:36px;height:29px;line-height:1;padding-bottom:4px}
+#ordinal{font-size:10.5px;color:var(--faint)}
+.panel{border:1px solid #bdcfce;border-radius:10px;overflow:hidden}
+.legend{gap:clamp(14px,3cqw,34px);justify-content:space-between;background:#f6f9f7;border-bottom:1px solid var(--line);padding:13px 17px}
+.basis{display:flex;flex-direction:column;gap:2px}
+#peak,.ticks{font-size:12px;color:var(--faint)}
+.ramp{flex:1;max-width:320px;min-width:80px}
+#strip{height:11px;box-shadow:inset 0 0 0 1px #28444535;border-radius:3px}
+.ticks{margin-top:4px;justify-content:space-between}
+.switch{padding:3px;display:flex;background:#e1ece8;border-radius:7px;font-size:12px}
+.switch button{border-radius:5px;padding:7px 10px}
+.switch button[aria-pressed=true]{background:#11585b;color:white}
+.figure{margin:15px 12px 5px}
+#drawing{display:block;overflow:visible;font-variant-numeric:tabular-nums}
+[data-cell]{cursor:pointer;outline:none;touch-action:manipulation}
+[data-cell]:focus-visible .outline{stroke:#bf4d16;stroke-width:2.6}
+.readout{background:var(--wash);min-height:49px;padding:10px 15px;font-size:13px;border-top:1px solid var(--line);justify-content:space-between;gap:10px;color:#34585b}
+#guide b,#detail{color:#0b4644}
+#inspect{gap:5px 22px;flex-wrap:wrap}
+#trail{letter-spacing:.02em}
+#release{font-size:13px;border-bottom:1px solid currentColor}
+.bottom{padding:14px 0;gap:10px 30px;font-size:12.5px;color:var(--faint);justify-content:space-between}
+.exports{gap:16px;color:var(--teal)}
+details{border-top:1px solid var(--line);font-size:14px;color:var(--faint);padding:12px 0}
+summary{color:var(--ink);font-weight:620;cursor:pointer}
+details p{line-height:1.6;max-width:78ch;margin-top:10px}
+.files{font-size:12px;overflow-wrap:anywhere}
+@container (max-width:680px){
+.controls{gap:6px}.examples{gap:15px}
+.identity{grid-template-columns:1fr 1fr auto;gap:10px;margin:12px 0 14px;padding-top:14px}
+.hit{grid-column:1/-1}.pager{grid-column:3;grid-row:1}.label{font-size:10px;margin-bottom:3px}
+.legend{flex-wrap:wrap;gap:10px 18px;padding:12px}.switch{flex-basis:100%;justify-content:center}.switch button{flex:1}
+.figure{margin:12px 6px 3px}.bottom{flex-wrap:wrap}
+.readout{min-height:67px}.ramp{max-width:none}.lede{margin:8px 0 15px}
+}
+@container (max-width:440px){
+#query{font-size:16px;padding-left:34px}.loupe{left:9px;width:17px}
+#query::placeholder{font-size:13px}
+#accession,#symbol{font-size:14px}
+.pager button{width:30px}.examples{font-size:12px;gap:10px}
+.mast{font-size:10px;letter-spacing:1.1px}#count{font-size:11px}
+#protein{font-size:13px}.legend{gap:9px}.basis{font-size:13px}
+#peak,.ticks{font-size:11px}.bottom,.readout{font-size:12px}
+}
+@container (max-width:340px){#query::placeholder{font-size:11px}.ramp{flex-basis:100%}#ordinal{font-size:9px}.identity{gap:6px}.pager button{width:25px}.label{font-size:9px}}
+
+#filter{display:flex;justify-content:space-between;gap:12px;align-items:center;color:#1a5757;background:#edf6f4;margin:14px 0 0;padding:8px 12px;font-size:13px;border-radius:5px}
+#filterName{overflow-wrap:anywhere;font-weight:550}
+#filter:not([hidden])+.identity{margin-top:0;border-top:0}
+#symbol.longName{font-size:14px;max-width:143px}
+@container (max-width:460px){#filter{font-size:12px;gap:6px;padding:7px}#symbol.longName{font-size:12px}}
+.exports{flex-wrap:wrap;gap:10px 16px}
+.exports a{font-weight:580;text-decoration:none}
+.exports a:hover{text-decoration:underline}
+.credit{display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px 20px;padding-top:12px;color:var(--faint);font-size:12px}
+.credit a{text-underline-offset:3px}
+  </style>
+<section aria-label="Platynereis gene expression explorer">
+  <div class="mast"><span>Spiral cleavage</span><span id="count"></span></div>
+  <p class="lede">Follow a transcript from the egg to the eight-cell embryo of <i>Platynereis dumerilii</i>.</p>
+  <div class="controls">
+    <div id="search">
+      <label for="query" class="sr">Find a transcript ID, predicted gene, or protein</label>
+      <svg class="loupe" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="6.7"/><path d="M15 15l6 6"/></svg>
+      <input id="query" type="text" role="combobox" placeholder="Search by transcript ID, gene, or protein" aria-expanded="false" aria-controls="options" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="clear" hidden aria-label="Clear search">×</button>
+      <div id="popup" hidden>
+        <div id="hits" role="status"></div>
+        <div id="options" role="listbox" aria-label="Matching transcripts"></div>
+        <button id="more" hidden>Show more matches</button>
+      </div>
+    </div>
+    <div class="examples"><span>Try</span><button data-example="PB.13569.1">SoxB1</button><button data-example="PB.18038.3">Vasa</button><button data-example="PB.13189.1">PIWIL1</button><button data-example="PB.5557.1">NOSIP</button></div>
+  </div>
+  <div id="filter" hidden><strong id="filterName"></strong><button id="resetFilter">Clear filter ×</button></div>
+  <div class="identity">
+    <div><div class="label">Transcript</div><div id="accession"></div></div>
+    <div><div class="label">Predicted gene</div><div id="symbol"></div></div>
+    <div class="hit"><div class="label">Protein match</div><div id="protein"></div></div>
+    <div class="pager">
+      <div><button id="prev" title="Previous transcript" aria-label="Previous transcript">‹</button><button id="next" title="Next transcript" aria-label="Next transcript">›</button></div>
+      <span id="ordinal"></span>
+    </div>
+  </div>
+  <div id="announce" class="sr" role="status"></div>
+  <div class="panel">
+    <div class="legend">
+      <div class="basis"><b>Mean expression</b><span id="peak"></span></div>
+      <div class="ramp"><div id="strip"></div><div class="ticks"><span>0</span><span id="mid"></span><span id="high"></span></div></div>
+      <div class="switch" role="group" aria-label="Color scale">
+        <button id="local" title="Scale colors from zero to the maximum for the selected transcript">This transcript</button>
+        <button id="global" title="Use the same scale for every transcript">All transcripts</button>
+      </div>
+    </div>
+    <div class="figure"><svg id="drawing" role="group"></svg></div>
+    <div class="readout">
+      <div id="guide"><b>Trace a lineage</b> &nbsp; Hover or focus a cell to see its value. Select it to pin the branch across transcripts.</div>
+      <div id="inspect" hidden><strong id="detail"></strong><span id="trail"></span></div>
+      <button id="release" hidden>Unpin</button>
+    </div>
+  </div>
+  <div class="bottom">
+    <div>Egg → ABCD marks a change of stage. Solid branches show cell divisions.</div>
+    <div class="exports"><a id="permalink" target="_blank" rel="noopener noreferrer" title="Open this transcript, pinned cell, and scale on GitHub Pages">Link to this view ↗</a><button id="saveFigure">Save SVG ↓</button><button id="saveTable">Values TSV ↓</button></div>
+  </div>
+  <details>
+    <summary>Data, scales, and annotation notes</summary>
+    <p>Use the arrows to step through search results. Clear the filter to browse the full table. Each row is a transcript. The five drawings and the lineage tree show the same 16 averages. The eight-cell labels are case-sensitive. For example, 1a and 1A are the two daughters of A. The source illustration extends to 16 cells, but the expression table ends at eight.</p>
+    <p><b>This transcript</b> maps zero to the palest color and the selected maximum to the darkest. <b>All transcripts</b> fixes the upper limit at the maximum in the full matrix. Use it to compare transcripts. A zero is a recorded value. It does not establish biological absence.</p>
+    <p>Values are displayed as supplied. The table does not specify units or normalization. Select a cell for the original numeric precision. The TSV includes all 16 measurements for the selected transcript.</p>
+    <p>Search includes transcript IDs, predicted genes, and the protein names and gene labels in the matching sequence descriptions. Predictions are provisional. The organism beside a protein is the source of the match. Different transcript IDs can share a predicted gene. All IDs remain searchable, including those without a prediction.</p>
+    <p><b>Expression and drawings.</b> Bruno C. Vellutini (Tomancak Group, MPI-CBG) supplied the cell averages and embryo outlines for this project in 2020. See his <a href="https://brunovellutini.com/research/" target="_blank" rel="noopener noreferrer">research on early cell fate specification</a> and the <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC5725810/#Fig2" target="_blank" rel="noopener noreferrer">early cleavage pattern</a>.</p>
+    <p><b>Gene search.</b> We extracted predicted names and protein matches from the <a href="https://doi.org/10.5281/zenodo.14250773" target="_blank" rel="noopener noreferrer">developmental transcriptome</a> by B. C. Vellutini, M. Handberg-Thorsager, and P. Tomancak (2024, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>). This release supplies the annotations. The cell averages come from the original project.</p>
+    <p>Interactive visualization by Jamie White with ChatGPT. <a href="https://github.com/jqwhite/platynereis-explorer/tree/main/docs/data" target="_blank" rel="noopener noreferrer">Data files and provenance ↗</a></p>
+  </details>
+  <div class="credit"><span>Jamie White · <a href="https://github.com/jqwhite/platynereis-explorer" target="_blank" rel="noopener noreferrer">Source on GitHub</a></span><a href="https://jqwhite.github.io/platynereis-explorer/" target="_blank" rel="noopener noreferrer">Full-width explorer ↗</a></div>
+</section>
+  `;
+  const el=id=>ui.getElementById(id);
+  const field=el("query"), result=el("options"), chart=el("drawing");
+  const ns="http://www.w3.org/2000/svg";
+  function svg(parent,tag,attrs,text) {
+    const item=document.createElementNS(ns,tag);
+    for(const [name,v] of Object.entries(attrs||{})) item.setAttribute(name,v);
+    if (text!=null) item.textContent=text;
+    parent.append(item); return item;
+  }
+  function html(parent,tag,cls,text) {
+    const item=document.createElement(tag);
+    if(cls) item.className=cls;
+    if(text!=null) item.textContent=text;
+    parent.append(item); return item;
+  }
+  const count=records.length.toLocaleString("en-US");
+  el("count").textContent=count+" transcripts";
+  el("strip").style.background="linear-gradient(to right,"+palette.join(",")+")";
+  let selected=byId.get("PB.13569.1") || records[0], scope="local", locked=null, hover=null;
+  const homepage="https://jqwhite.github.io/platynereis-explorer/";
+  function restore(link) {
+    const params=new URLSearchParams(link.replace(/^#/,""));
+    const key=params.get("cell");
+    selected=byId.get(params.get("transcript")) || byId.get("PB.13569.1") || records[0];
+    locked=cells.includes(key) ? key : null;
+    scope=params.get("scale")==="global" ? "global" : "local";
+  }
+  restore(view);
+  function viewLink() {
+    const params=new URLSearchParams({transcript:selected.id});
+    if (locked) params.set("cell",locked);
+    if (scope==="global") params.set("scale","global");
+    return homepage+"#"+params;
+  }
+  let lastWidth=0, matches=[], cursor=0, displayed=0;
+  let activeList=records, activeQuery="", listIndex=selected.n;
+  function domain() { return scope==="global" ? globalMax : selected.max; }
+  function scale(k) { return pigment(domain() ? selected.value[k]/domain() : 0); }
+  function selectedLabel(r) { return (r.gene ? r.gene+" · " : "")+r.id; }
+  function protein(r) { return r.hit ? r.hit+" · "+r.species+(r.match && r.match.toUpperCase()!==r.gene.toUpperCase() ? " · "+r.match : "") : "No protein match listed"; }
+  function status() {
+    const r=selected;
+    el("symbol").textContent=r.gene||"Unassigned";
+    el("symbol").classList.toggle("unknown",!r.gene);
+    el("symbol").classList.toggle("longName",r.gene.length>9);
+    el("accession").textContent=r.id;
+    el("protein").textContent=protein(r);
+    listIndex=activeList===records ? r.n : activeList.indexOf(r);
+    el("prev").disabled=listIndex<=0;
+    el("next").disabled=listIndex>=activeList.length-1;
+    el("ordinal").textContent=(listIndex+1).toLocaleString("en-US")+" / "+activeList.length.toLocaleString("en-US");
+    el("filter").hidden=!activeQuery;
+    el("filterName").textContent=activeQuery ? "Browsing "+activeList.length.toLocaleString("en-US")+" matches for “"+activeQuery+"”" : "";
+    el("announce").textContent="Showing "+selectedLabel(r)+". "+protein(r);
+    el("peak").textContent=r.max ? "Peak at "+cells.filter(k=>r.value[k]===r.max).join(", ")+" · "+tick(r.max) : "All 16 values are zero";
+    el("local").setAttribute("aria-pressed",String(scope==="local"));
+    el("global").setAttribute("aria-pressed",String(scope==="global"));
+    el("strip").style.opacity=domain()?1:0;
+    el("high").textContent=domain()?tick(domain()):"all zero";
+    el("mid").textContent=domain()?tick(domain()/2):"";
+    for (const b of ui.querySelectorAll("[data-example]")) b.setAttribute("aria-pressed",String(b.dataset.example===r.id));
+  }
+  function select(r,list=records,query="") {
+    if (!r) return;
+    activeList=list;activeQuery=query;
+    selected=r; hover=null;
+    field.value=""; closeResults(); status(); render();
+  }
+  function choose(r) {
+    const q=field.value.trim();
+    if(q && matches.length>1)select(r,matches,q);
+    else select(r);
+    field.blur();
+  }
+  function closeResults() {
+    el("popup").hidden=true;field.setAttribute("aria-expanded","false");
+    field.removeAttribute("aria-activedescendant");
+    el("clear").hidden=!field.value;
+  }
+  function option(r,idx) {
+    const row=html(result,"div","option");
+    row.setAttribute("aria-selected","false");
+    row.setAttribute("role","option"); row.id="opt-"+idx;
+    row.dataset.index=idx;
+    html(row,"span","oid",r.id);
+    html(row,"b","",r.gene||"—");
+    html(row,"span","ohit",protein(r));
+    row.addEventListener("click",()=>choose(r));
+  }
+  function appendOptions() {
+    const stop=Math.min(displayed+40,matches.length);
+    while(displayed<stop) {option(matches[displayed],displayed); displayed++;}
+    el("more").hidden=displayed>=matches.length;
+  }
+  function activate(i,scroll) {
+    if(!matches.length) return;
+    const old=el("opt-"+cursor);
+    if(old) old.setAttribute("aria-selected","false");
+    cursor=Math.min(matches.length-1,Math.max(0,i));
+    while (cursor>=displayed) appendOptions();
+    const row=el("opt-"+cursor);
+    row.setAttribute("aria-selected","true");
+    field.setAttribute("aria-activedescendant",row.id);
+    if(scroll) {
+      const y=row.offsetTop;
+      if(y<result.scrollTop)result.scrollTop=y;
+      else if(y+row.offsetHeight>result.scrollTop+result.clientHeight)result.scrollTop=y+row.offsetHeight-result.clientHeight;
+    }
+  }
+  function search() {
+    const q=field.value.toLowerCase().trim();
+    el("clear").hidden=!field.value;
+    const groups=Array.from({length:7},()=>[]);
+    for(const r of records){
+      const [id,gene,alias,title]=r.search;
+      const score=!q ? 0 : id===q?0:gene===q?1:alias===q||title===q?2:
+        id.startsWith(q)||gene.startsWith(q)?3:alias.startsWith(q)||title.startsWith(q)?4:
+        id.includes(q)||gene.includes(q)?5:title.includes(q)||alias.includes(q)?6:-1;
+      if(score>=0)groups[score].push(r);
+    }
+    matches=groups.flat();cursor=displayed=0;
+    el("popup").hidden=false;field.setAttribute("aria-expanded","true");
+    field.removeAttribute("aria-activedescendant");
+    const total=matches.length;
+    const exact=groups[1].length;
+    const help=exact && exact<total ? exact+" exact gene "+(exact===1?"match":"matches")+" first" : "Choose a transcript";
+    el("hits").textContent=total?total.toLocaleString("en-US")+(total===1?" match":" matches")+" · "+help:"No matches. Try a PB ID, predicted gene, or protein name.";
+    result.replaceChildren();result.scrollTop=0;
+    appendOptions();activate(0,false);
+  }
+  field.addEventListener("input",search);
+  field.addEventListener("click",()=>{if(el("popup").hidden) search();});
+  field.addEventListener("keydown",e=>{
+    if(e.isComposing)return;
+    if(e.key==="Escape"){e.preventDefault();field.value="";closeResults();return;}
+    if(e.key==="Tab"){closeResults();return;}
+    if(e.key==="Enter"){
+      e.preventDefault();
+      if(el("popup").hidden)search();
+      else if(matches.length)choose(matches[cursor]);
+    }
+    if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+      e.preventDefault();
+      if(el("popup").hidden) search();
+      else activate(cursor+(e.key==="ArrowUp"?-1:1),true);
+    }
+  });
+  result.addEventListener("scroll",()=>{if(result.scrollHeight-result.scrollTop-result.clientHeight<48)appendOptions();});
+  el("more").onclick=()=>{appendOptions();field.focus({preventScroll:true});};
+  el("clear").onclick=()=>{field.value="";closeResults();field.focus({preventScroll:true});};
+  el("search").addEventListener("focusout",e=>{
+    if(!el("search").contains(e.relatedTarget))closeResults();
+  });
+  el("popup").addEventListener("mousedown",e=>e.preventDefault());
+  ui.addEventListener("pointerdown",e=>{if(!el("search").contains(e.target))closeResults();});
+  for(const b of ui.querySelectorAll("[data-example]"))b.onclick=()=>select(byId.get(b.dataset.example));
+  el("prev").onclick=()=>select(activeList[listIndex-1],activeList,activeQuery);
+  el("next").onclick=()=>select(activeList[listIndex+1],activeList,activeQuery);
+  el("resetFilter").onclick=()=>select(selected);
+  for (const mode of ["local","global"]) el(mode).onclick=()=>{scope=mode; hover=null;status();render();};
+
+  function inspect() {
+    el("permalink").href=viewLink();
+    const key=hover||locked;
+    const path=key?lineage(key):[];
+    for(const item of chart.querySelectorAll("[data-cell]")){
+      const active=item.dataset.cell===key;
+      item.setAttribute("aria-pressed",String(item.dataset.cell===locked));
+      const ring=item.querySelector(".outline");
+      ring.setAttribute("stroke",active?"#cf541f":path.includes(item.dataset.cell)?"#d9804f":"none");
+      ring.setAttribute("stroke-width",active?"2.8":"1.5");
+    }
+    for(const link of chart.querySelectorAll("[data-link]")){
+      const active=path.includes(link.dataset.link);
+      if(active)link.parentNode.append(link);
+      link.setAttribute("stroke",active?"#c3602c":"#91a9b1");
+      link.setAttribute("stroke-width",active?2.4:1.45);
+    }
+    el("inspect").hidden=!key;
+    el("guide").hidden=!!key;
+    el("release").hidden=!locked;
+    el("detail").textContent=key?key+"   ·   "+selected.raw[key]:"";
+    el("trail").textContent=key?path.join("  →  "):"";
+  }
+  function pin(k) {
+    locked=locked===k?null:k;
+    hover=null; inspect();
+  }
+  el("release").onclick=()=>{locked=hover=null;inspect();};
+  function cellGroup(group,k,kind) {
+    const g=svg(group,"g",{"data-cell":k,role:"button",tabindex:0,
+      "aria-label":kind+", "+k+", "+names[stage(k)]+", mean expression "+selected.raw[k]});
+    svg(g,"title",{},k+" · "+selected.raw[k]);
+    g.addEventListener("pointerenter",e=>{if(e.pointerType!=="touch"&&!locked){hover=k;inspect();}});
+    g.addEventListener("pointerleave",()=>{if(hover===k){hover=null;inspect();}});
+    g.addEventListener("focus",()=>{if(!locked){hover=k;inspect();}});
+    g.addEventListener("blur",()=>{hover=null;inspect();});
+    g.addEventListener("click",()=>pin(k));
+    g.addEventListener("keydown",e=>{
+      if(e.key==="Enter"||e.key===" "){e.preventDefault();pin(k);}
+      if(e.key==="Escape"){locked=hover=null;inspect();}
+    });
+    return g;
+  }
+  function diagram(target,w,portable=false) {
+    const compact=w<640, small=w<420;
+    const color="#102f40", sub="#44616d";
+    const text=(g,x,y,s,size=13,weight=500,fill=color,anchor="middle")=>
+      svg(g,"text",{x,y,"font-size":size,"font-weight":weight,fill,"text-anchor":anchor,"pointer-events":"none"},s);
+    const rule=(x1,y1,x2,y2)=>svg(target,"line",{x1,y1,x2,y2,stroke:"#d4e0df","stroke-width":1});
+    const top = portable ? 90 : 0;
+    const xcol=[.084,.256,.445,.651,.886].map(x=>x*w);
+    const figH=compact?(small?118:141):Math.min(176,w*.18);
+    const treeY=top+(compact?figH*2+62:figH+52);
+    const row=compact?64:Math.min(46,Math.max(36,w*.047));
+    const treeH=compact?5*row:8*row;
+    const h=treeY+treeH+5;
+    target.setAttribute("viewBox",`0 0 ${w} ${h}`);
+    target.setAttribute("width",portable?w:"100%");
+    target.setAttribute("height",h);
+    target.setAttribute("font-family","-apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif");
+    target.setAttribute("aria-label","Mean expression for "+selectedLabel(selected)+" from egg through eight cells."+(portable?"":" Select a cell to trace its ancestry."));
+    svg(target,"title",{},"Platynereis · "+selectedLabel(selected));
+    if(portable) {
+      svg(target,"rect",{x:0,y:0,width:w,height:h,fill:"white"});
+      text(target,18,31,"Platynereis     /     "+selectedLabel(selected),21,650,color,"start");
+      text(target,18,58,"Mean expression · "+(scope==="local"?"transcript":"dataset")+" scale",14,500,sub,"start");
+      const defs=svg(target,"defs"),grad=svg(defs,"linearGradient",{id:"means"});
+      palette.forEach((col,i)=>svg(grad,"stop",{offset:i/(palette.length-1),"stop-color":col}));
+      svg(target,"rect",{x:w-263,y:24,width:236,height:12,rx:2,fill:domain()?"url(#means)":palette[0]});
+      text(target,w-263,58,"0",13,500,color,"start");
+      text(target,w-27,58,tick(domain()),13,500,color,"end");
+      rule(12,77,w-12,77);
+    }
+    const point={};
+    for (const [i,layer] of layers.entries()) {
+      const cx=compact?(i<3?(i+.5)*w/3:(i===3?.245:.736)*w):xcol[i];
+      const y=top+(compact&&i>=3 ? figH+26:3);
+      const dim=compact?(i<3?Math.min(w*.255,figH-22):Math.min(w*.39,figH-8)):Math.min(figH*(i===4?.98:.82),w*(i===4?.208:.152));
+      const cy=y+figH*.55+14;
+      text(target,cx,y+14,names[i],compact?13:14,650,sub);
+      const transform=`translate(${cx} ${cy}) scale(${dim/32}) translate(${-layer.x} ${-layer.y})`;
+      const embryo=svg(target,"g",{transform});
+      svg(embryo,"path",{d:layer.paths[0],fill:i===0?"#c4d4d5":"#516d78",stroke:"#526d76","stroke-width":.24});
+      if(i===0)svg(embryo,"path",{d:layer.paths[1],fill:"#ffffff",stroke:"#526d76","stroke-width":.25});
+      for (const [j,k] of layer.order.entries()){
+        const {fill,ink}=scale(k);
+        const g=cellGroup(embryo,k,"Embryo");
+        const path=layer.paths[j+1];
+        svg(g,"path",{d:path,fill});
+        svg(g,"path",{d:path,fill:"none",class:"outline","pointer-events":"none","vector-effect":"non-scaling-stroke"});
+        const size=i===4?2.92:i===3?4.25:4.15;
+        text(g,label[k][0],label[k][1]+size*.34,k,size,650,ink);
+      }
+    }
+    const breakY=treeY-13;
+    rule(0,breakY,w,breakY);
+    const bw=compact?Math.min(61,w/8-3):Math.min(116,Math.max(89,w*.130));
+    const bh=compact?43:row-9;
+    const padX=compact?0:2;
+    levels.forEach((keys,i)=>keys.forEach((k,j)=>{
+      const ratio=(j+.5)/keys.length;
+      point[k]=compact?[ratio*(w-2*padX)+padX,treeY+row*(i+.5)] : [xcol[i],treeY+treeH*ratio];
+    }));
+    // Elbow connectors. A dashed edge separates pre-cleavage stages.
+    const connectors=svg(target,"g");
+    for (const [k,p] of Object.entries(parent)){
+      const [x,y]=point[k], [u,v]=point[p];
+      const joint=compact?(y+v)/2:(x+u)/2;
+      const d=compact?`M${u} ${v} V${joint} H${x} V${y}`:`M${u} ${v} H${joint} V${y} H${x}`;
+      svg(connectors,"path",{d,fill:"none","data-link":k,"stroke-linejoin":"round",stroke:"#91a9b1","stroke-width":1.45,
+        "stroke-dasharray":p==="Egg"?"4 3":"none"});
+    }
+    for(const key of cells) {
+      const [x,y]=point[key], g=cellGroup(target,key,"Lineage"),{fill,ink}=scale(key);
+      const wide=compact&&stage(key)<4;
+      const W=wide?Math.min(90,w/4-6):bw;
+      const shape={x:x-W/2,y:y-bh/2,width:W,height:bh,rx:compact?5:6};
+      svg(g,"rect",{...shape,fill,stroke:"#0a3649","stroke-opacity":.26,"stroke-width":1});
+      svg(g,"rect",{...shape,fill:"none",class:"outline","pointer-events":"none","vector-effect":"non-scaling-stroke"});
+      const val=number(selected.value[key]);
+      if(compact){
+        text(g,x,y-2,key,13,680,ink);
+        text(g,x,y+13,val,small&&!wide?(w<348?10:11):12,500,ink);
+      }else{
+        text(g,x-W/2+8,y+4.5,key,w<720?12:14,700,ink,"start");
+        text(g,x+W/2-8,y+4.5,val,w<720||val.length>4?11:13,470,ink,"end");
+      }
+    }
+    if(!compact) {
+      text(target,xcol[0]-bw/2,treeY+21,"Cell lineage",15,650,color,"start");
+      text(target,xcol[0]-bw/2,treeY+42,"Mean expression",12,460,sub,"start");
+    }else{
+      text(target,5,treeY+row/2+4,"Cell lineage",small?12:14,660,sub,"start");
+    }
+    return h;
+  }
+  function render() {
+    const w=Math.max(265,Math.floor(chart.parentElement.getBoundingClientRect().width)||800);
+    lastWidth=w;chart.replaceChildren();diagram(chart,w);inspect();
+  }
+  const resize=new ResizeObserver(([e])=>{if(e.contentRect.width>0 && Math.floor(e.contentRect.width)!==lastWidth)render();});
+  resize.observe(chart.parentElement);
+  if(invalidate) invalidate.then(()=>resize.disconnect());
+  function download(content,type,ext){
+    const url=URL.createObjectURL(new Blob([content],{type}));
+    const a=html(ui,"a");a.href=url;a.download="Platynereis-"+selected.id+ext;
+    a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+  el("saveTable").onclick=()=>download(["Transcript\tCell\tStage\tMean_expression",
+    ...cells.map(k=>[selected.id,k,names[stage(k)],selected.raw[k]].join("\t"))].join("\n")+"\n","text/tab-separated-values;charset=utf-8",".tsv");
+  el("saveFigure").onclick=()=>{
+    const sheet=document.createElementNS(ns,"svg");
+    diagram(sheet,980,true);
+    for(const node of sheet.querySelectorAll("[role]")){
+      node.removeAttribute("role");node.removeAttribute("tabindex");
+    }
+    download(new XMLSerializer().serializeToString(sheet),"image/svg+xml",".svg");
+  };
+  if(!invalidate) window.addEventListener("hashchange",()=>{
+    restore(window.location.hash);
+    select(selected);
+  });
+  status(); render();
+  return container;
+}
+}

@@ -1,0 +1,61 @@
+<section aria-label="Platynereis gene expression explorer">
+  <div class="mast"><span>Spiral cleavage</span><span id="count"></span></div>
+  <h1><i>Platynereis</i> gene expression</h1>
+  <p class="lede">Follow a transcript from the egg to the eight-cell embryo of <i>Platynereis dumerilii</i>.</p>
+  <div class="controls">
+    <div id="search">
+      <label for="query" class="sr">Find a transcript ID, predicted gene, or protein</label>
+      <svg class="loupe" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="6.7"/><path d="M15 15l6 6"/></svg>
+      <input id="query" type="text" role="combobox" placeholder="Search by transcript ID, gene, or protein" aria-expanded="false" aria-controls="options" aria-autocomplete="list" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="clear" hidden aria-label="Clear search">×</button>
+      <div id="popup" hidden>
+        <div id="hits" role="status"></div>
+        <div id="options" role="listbox" aria-label="Matching transcripts"></div>
+        <button id="more" hidden>Show more matches</button>
+      </div>
+    </div>
+    <div class="examples"><span>Try</span><button data-example="PB.13569.1">SoxB1</button><button data-example="PB.18038.3">Vasa</button><button data-example="PB.13189.1">PIWIL1</button><button data-example="PB.5557.1">NOSIP</button></div>
+  </div>
+  <div id="filter" hidden><strong id="filterName"></strong><button id="resetFilter">Clear filter ×</button></div>
+  <div class="identity">
+    <div><div class="label">Transcript</div><div id="accession"></div></div>
+    <div><div class="label">Predicted gene</div><div id="symbol"></div></div>
+    <div class="hit"><div class="label">Protein match</div><div id="protein"></div></div>
+    <div class="pager">
+      <div><button id="prev" title="Previous transcript" aria-label="Previous transcript">‹</button><button id="next" title="Next transcript" aria-label="Next transcript">›</button></div>
+      <span id="ordinal"></span>
+    </div>
+  </div>
+  <div id="announce" class="sr" role="status"></div>
+  <div class="panel">
+    <div class="legend">
+      <div class="basis"><b>Mean expression</b><span id="peak"></span></div>
+      <div class="ramp"><div id="strip"></div><div class="ticks"><span>0</span><span id="mid"></span><span id="high"></span></div></div>
+      <div class="switch" role="group" aria-label="Color scale">
+        <button id="local" title="Scale colors from zero to the maximum for the selected transcript">This transcript</button>
+        <button id="global" title="Use the same scale for every transcript">All transcripts</button>
+      </div>
+    </div>
+    <div class="figure"><svg id="drawing" role="group"></svg></div>
+    <div class="readout">
+      <div id="guide"><b>Trace a lineage</b> &nbsp; Hover or focus a cell to see its value. Select it to pin the branch across transcripts.</div>
+      <div id="inspect" hidden><strong id="detail"></strong><span id="trail"></span></div>
+      <button id="release" hidden>Unpin</button>
+    </div>
+  </div>
+  <div class="bottom">
+    <div>Egg → ABCD marks a change of stage. Solid branches show cell divisions.</div>
+    <div class="exports"><a id="permalink" target="_blank" rel="noopener noreferrer" title="Open this transcript, pinned cell, and scale on GitHub Pages">Link to this view ↗</a><button id="saveFigure">Save SVG ↓</button><button id="saveTable">Values TSV ↓</button></div>
+  </div>
+  <details>
+    <summary>Data, scales, and annotation notes</summary>
+    <p>Use the arrows to step through search results. Clear the filter to browse the full table. Each row is a transcript. The five drawings and the lineage tree show the same 16 averages. The eight-cell labels are case-sensitive. For example, 1a and 1A are the two daughters of A. The source illustration extends to 16 cells, but the expression table ends at eight.</p>
+    <p><b>This transcript</b> maps zero to the palest color and the selected maximum to the darkest. <b>All transcripts</b> fixes the upper limit at the maximum in the full matrix. Use it to compare transcripts. A zero is a recorded value. It does not establish biological absence.</p>
+    <p>Values are displayed as supplied. The table does not specify units or normalization. Select a cell for the original numeric precision. The TSV includes all 16 measurements for the selected transcript.</p>
+    <p>Search includes transcript IDs, predicted genes, and the protein names and gene labels in the matching sequence descriptions. Predictions are provisional. The organism beside a protein is the source of the match. Different transcript IDs can share a predicted gene. All IDs remain searchable, including those without a prediction.</p>
+    <p><b>Expression and drawings.</b> Bruno C. Vellutini (Tomancak Group, MPI-CBG) supplied the cell averages and embryo outlines for this project in 2020. See his <a href="https://brunovellutini.com/research/" target="_blank" rel="noopener noreferrer">research on early cell fate specification</a> and the <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC5725810/#Fig2" target="_blank" rel="noopener noreferrer">early cleavage pattern</a>.</p>
+    <p><b>Gene search.</b> We extracted predicted names and protein matches from the <a href="https://doi.org/10.5281/zenodo.14250773" target="_blank" rel="noopener noreferrer">developmental transcriptome</a> by B. C. Vellutini, M. Handberg-Thorsager, and P. Tomancak (2024, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>). This release supplies the annotations. The cell averages come from the original project.</p>
+    <p>Interactive visualization by Jamie White with ChatGPT. <a href="https://github.com/jqwhite/platynereis-explorer/tree/main/docs/data" target="_blank" rel="noopener noreferrer">Data files and provenance ↗</a></p>
+  </details>
+  <div class="credit"><span>Jamie White · <a href="https://github.com/jqwhite/platynereis-explorer" target="_blank" rel="noopener noreferrer">Source on GitHub</a></span>__OTHER_EDITION__</div>
+</section>
